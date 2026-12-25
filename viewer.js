@@ -139,10 +139,34 @@ const cam = {
   interacted: false,
 };
 
-const MIN_PITCH = -58 * DEG;
-const MAX_PITCH = 52 * DEG;
-const MIN_FOV = 22 * DEG;   // zoom forte (~2.5x) ainda dentro da faixa nítida 8K!
-const MAX_FOV = 74 * DEG;
+const MIN_PITCH = -54 * DEG;
+const MAX_PITCH = 48 * DEG;
+const MIN_AXIS_FOV = 24 * DEG; // garante >= 24° tanto na horizontal quanto na vertical (sem borrar no celular)
+const MAX_VFOV = 78 * DEG;
+
+function getAspect() {
+  return canvas.width / Math.max(1, canvas.height);
+}
+
+function getMinFov() {
+  const aspect = getAspect();
+  if (aspect >= 1) return MIN_AXIS_FOV;
+  // Em telas verticais (celular), limita o vFOV para que o hFOV nunca fique menor que 24°
+  const minForH = 2 * Math.atan(Math.tan(MIN_AXIS_FOV * 0.5) / Math.max(0.35, aspect));
+  return Math.min(MAX_VFOV - 8 * DEG, Math.max(MIN_AXIS_FOV, minForH));
+}
+
+function getDefaultFov(baseFovDeg = 54) {
+  const aspect = getAspect();
+  const base = baseFovDeg * DEG;
+  if (aspect >= 1) return Math.max(getMinFov(), Math.min(MAX_VFOV, base));
+  // Em retrato, abre um pouco o vFOV inicial para enquadrar a cozinha confortavelmente
+  return Math.min(MAX_VFOV, Math.max(getMinFov() + 14 * DEG, base * 1.25));
+}
+
+function clampFov(f) {
+  return Math.max(getMinFov(), Math.min(MAX_VFOV, f));
+}
 
 function wrapAngle(a) {
   return Math.atan2(Math.sin(a), Math.cos(a));
@@ -217,7 +241,7 @@ function goToView(idx, instant = false) {
 
   const targetYaw = v.yaw * DEG;
   const targetPitch = (v.pitch ?? -4) * DEG;
-  const targetFov = (v.fov ?? 54) * DEG;
+  const targetFov = getDefaultFov(v.fov ?? 54);
 
   if (instant) {
     cam.yaw = targetYaw;
@@ -325,7 +349,7 @@ canvas.addEventListener('pointermove', (e) => {
     const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     if (cam.pinchDist > 0) {
       const ratio = cam.pinchDist / Math.max(10, dist);
-      cam.targetFov = Math.max(MIN_FOV, Math.min(MAX_FOV, cam.targetFov * ratio));
+      cam.targetFov = clampFov(cam.targetFov * ratio);
     }
     cam.pinchDist = dist;
     return;
@@ -367,13 +391,16 @@ canvas.addEventListener('wheel', (e) => {
   markInteracted();
   cam.anim = null;
   const delta = Math.sign(e.deltaY) * 4.5 * DEG;
-  cam.targetFov = Math.max(MIN_FOV, Math.min(MAX_FOV, cam.targetFov + delta));
+  cam.targetFov = clampFov(cam.targetFov + delta);
 }, { passive: false });
 
 canvas.addEventListener('dblclick', () => {
   markInteracted();
   cam.anim = null;
-  cam.targetFov = cam.targetFov < 38 * DEG ? 54 * DEG : 26 * DEG;
+  const defFov = getDefaultFov(views[activeIdx]?.fov ?? 54);
+  const zoomFov = getMinFov() + 2 * DEG;
+  const mid = (defFov + zoomFov) * 0.5;
+  cam.targetFov = cam.targetFov < mid ? defFov : zoomFov;
 });
 
 document.getElementById('btnPrev').addEventListener('click', () => {
