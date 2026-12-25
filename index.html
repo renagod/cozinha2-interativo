@@ -3,39 +3,39 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Cozinha 2 — Tour Interativo Editorial (Modo Dia)</title>
-  <meta name="description" content="Experiência interativa fotorrealista da Cozinha 2 em modo Dia com paralaxe 3D por mapa de profundidade e transições suaves.">
-  <meta property="og:title" content="Cozinha 2 — Tour Interativo Editorial">
-  <meta property="og:description" content="5 vistas capa de revista com paralaxe 3D em WebGL nativo ultraleve.">
-  <meta property="og:image" content="assets/cam_02_color.webp">
+  <title>Cozinha 2 — Tour 360° Editorial (Modo Dia)</title>
+  <meta name="description" content="Experiência interativa 360° da Cozinha 2 em modo Dia: gire a cabeça livremente ou navegue entre as vistas pré-selecionadas em qualidade capa de revista.">
+  <meta property="og:title" content="Cozinha 2 — Tour 360° Editorial">
+  <meta property="og:description" content="Panorama 360° 4K em WebP com giro de cabeça contínuo em WebGL nativo ultraleve.">
+  <meta property="og:image" content="assets/cozinha2_pano_dia_fast.webp">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161412'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23e6d5b8' stroke-width='2.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="stage">
-    <canvas id="glcanvas" aria-label="Visualizador interativo 3D da Cozinha 2"></canvas>
+    <canvas id="glcanvas" aria-label="Tour 360° interativo da Cozinha 2"></canvas>
 
-    <!-- Carregamento inicial leve -->
+    <!-- Carregamento progressivo ultrarrápido -->
     <div id="loader" role="status" aria-live="polite">
       <div class="loader-card">
-        <div class="loader-brand">COZINHA 2</div>
+        <div class="loader-brand">COZINHA 2 · 360°</div>
         <div class="loader-bar"><span id="loaderFill"></span></div>
-        <div class="loader-sub" id="loaderText">Carregando vista inicial…</div>
+        <div class="loader-sub" id="loaderText">Carregando panorama…</div>
       </div>
     </div>
 
-    <!-- Cabeçalho flutuante minimalista -->
+    <!-- Cabeçalho flutuante editorial -->
     <header class="hud-top">
       <div class="title-block">
-        <span class="eyebrow">MODO DIA · CAPA DE REVISTA</span>
-        <h1>Cozinha 2 <span class="sep">·</span> <span id="viewTitle">Geral (porta)</span></h1>
+        <span class="eyebrow">MODO DIA · TOUR 360° CAPA DE REVISTA</span>
+        <h1>Cozinha 2 <span class="sep">·</span> <span id="viewTitle">Cooktop + pia</span></h1>
       </div>
       <div class="actions">
+        <button id="btnAuto" class="icon-btn" title="Giro automático (Espaço)" aria-label="Giro automático">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
         <button id="btnGyro" class="icon-btn hidden" title="Ativar giroscópio" aria-label="Ativar giroscópio">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="9" ry="3.5"/><ellipse cx="12" cy="12" rx="3.5" ry="9"/></svg>
-        </button>
-        <button id="btnZoomReset" class="icon-btn hidden" title="Resetar zoom (0)" aria-label="Resetar zoom">
-          <span class="badge-text" id="zoomLabel">1.0×</span>
         </button>
         <button id="btnStats" class="icon-btn" title="Métricas de peso e memória (I)" aria-label="Métricas de memória" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><circle cx="12" cy="8" r="0.6" fill="currentColor"/></svg>
@@ -46,7 +46,7 @@
       </div>
     </header>
 
-    <!-- Painel discreto de telemetria (peso, VRAM, RAM, FPS) -->
+    <!-- Diagnóstico em tempo real -->
     <aside id="statsPanel" class="stats-panel hidden" aria-label="Métricas de desempenho e memória">
       <div class="stats-head">
         <span>Diagnóstico em tempo real</span>
@@ -54,17 +54,17 @@
       </div>
       <dl class="stats-grid">
         <div><dt>FPS</dt><dd id="statFps">--</dd></div>
-        <div><dt>Assets (5 vistas)</dt><dd id="statDisk">--</dd></div>
-        <div><dt>VRAM ativa (GPU)</dt><dd id="statVram">--</dd></div>
+        <div><dt>Panorama WebP</dt><dd id="statDisk">--</dd></div>
+        <div><dt>VRAM (1 textura)</dt><dd id="statVram">--</dd></div>
         <div><dt>JS Heap (RAM)</dt><dd id="statHeap">--</dd></div>
         <div><dt>Engine JS</dt><dd id="statEngine">WebGL nativo</dd></div>
-        <div><dt>Resolução</dt><dd id="statRes">--</dd></div>
+        <div><dt>Câmera</dt><dd id="statCam">--</dd></div>
       </dl>
-      <p class="stats-note">Apenas a vista atual (e a próxima durante a transição) fica alocada na GPU; o restante permanece comprimido em WebP.</p>
+      <p class="stats-note">Projeção retilínea 360° em 1 única textura WebP (sem malha 3D pesada nem luzes dinâmicas). Carregamento progressivo 2K → 4K.</p>
     </aside>
 
-    <!-- Dica inicial que some após interação -->
-    <div id="hintPill" class="hint-pill">Mova o mouse para explorar em 3D · Scroll para zoom · Teclas 1–5</div>
+    <!-- Dica inicial discreta -->
+    <div id="hintPill" class="hint-pill">Arraste para virar a cabeça 360° · Scroll para zoom · Clique nas vistas ou teclas 1–5</div>
 
     <!-- Barra inferior de vistas pré-selecionadas -->
     <nav class="hud-bottom" aria-label="Vistas da Cozinha 2">

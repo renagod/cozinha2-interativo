@@ -1,79 +1,50 @@
 {
-  "project": "Cozinha 2 — Modo Dia",
-  "aspect": 1.7777777777777777,
-  "totalAssetBytes": 553964,
-  "totalColorBytes": 535396,
-  "totalDepthBytes": 18568,
+  "project": "Cozinha 2 — Tour 360° Editorial (Modo Dia)",
+  "pano4k": "assets/cozinha2_pano_dia.webp",
+  "panoFast": "assets/cozinha2_pano_dia_fast.webp",
+  "panoBytes": 228678,
+  "panoFastBytes": 61478,
+  "initialView": 1,
   "views": [
     {
-      "id": "cam_01",
-      "title": "Geral (porta)",
-      "short": "Geral",
-      "color": "assets/cam_01_color.webp",
-      "depth": "assets/cam_01_depth.webp",
-      "parallax": 0.026,
-      "pos": [
-        5.55,
-        0.85
-      ],
-      "colorBytes": 85204,
-      "depthBytes": 4680
-    },
-    {
-      "id": "cam_02",
-      "title": "Bancada + península",
-      "short": "Bancada",
-      "color": "assets/cam_02_color.webp",
-      "depth": "assets/cam_02_depth.webp",
-      "parallax": 0.025,
-      "pos": [
-        4.35,
-        0.45
-      ],
-      "colorBytes": 116462,
-      "depthBytes": 3190
-    },
-    {
-      "id": "cam_03",
+      "id": "torre",
       "title": "Torre café / geladeira",
       "short": "Torre café",
-      "color": "assets/cam_03_color.webp",
-      "depth": "assets/cam_03_depth.webp",
-      "parallax": 0.02,
-      "pos": [
-        3.15,
-        2.15
-      ],
-      "colorBytes": 56764,
-      "depthBytes": 2594
+      "yaw": -136,
+      "pitch": -2,
+      "fov": 56
     },
     {
-      "id": "cam_04",
+      "id": "pia",
       "title": "Cooktop + pia",
       "short": "Cooktop + pia",
-      "color": "assets/cam_04_color.webp",
-      "depth": "assets/cam_04_depth.webp",
-      "parallax": 0.024,
-      "pos": [
-        2.75,
-        1.45
-      ],
-      "colorBytes": 154792,
-      "depthBytes": 3784
+      "yaw": -54,
+      "pitch": -5,
+      "fov": 54
     },
     {
-      "id": "cam_05",
-      "title": "Mesa + janelas",
+      "id": "bancada",
+      "title": "Bancada + cafeteira",
+      "short": "Bancada",
+      "yaw": 16,
+      "pitch": -5,
+      "fov": 56
+    },
+    {
+      "id": "mesa",
+      "title": "Península + mesa",
       "short": "Mesa + janelas",
-      "color": "assets/cam_05_color.webp",
-      "depth": "assets/cam_05_depth.webp",
-      "parallax": 0.025,
-      "pos": [
-        2.15,
-        0.55
-      ],
-      "colorBytes": 122174,
-      "depthBytes": 4320
+      "yaw": 84,
+      "pitch": -4,
+      "fov": 58
+    },
+    {
+      "id": "quadro",
+      "title": "Parede + quadro",
+      "short": "Quadro",
+      "yaw": 152,
+      "pitch": -2,
+      "fov": 58
     }
   ]
 }

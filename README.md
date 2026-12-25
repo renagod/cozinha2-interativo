@@ -1,14 +1,14 @@
-# Cozinha 2 — Tour Interativo Editorial (Modo Dia)
+# Cozinha 2 — Tour 360° Editorial (Modo Dia)
 
-Visualizador interativo fotorrealista da **Cozinha 2** em modo Dia, construído com:
+Visualizador interativo 360° fotorrealista da **Cozinha 2** em modo Dia com giro contínuo de cabeça:
 
-- **5 vistas capa de revista** em `.webp` (1920×1080) com iluminação e acabamento editorial coerentes.
-- **Mapas de profundidade (*depth maps*) reais** extraídos direto do `cozinha2.blend` no Blender 5.3.1.
-- **Motor WebGL nativo sem dependências externas (~12 KB de JS)** com *Parallax Occlusion Mapping* (POM 8 passos + refinamento binário), transições cinematográficas (*depth-warp + crossfade*) e gerenciamento de VRAM (apenas a vista ativa fica na GPU).
+- **Panorama 360° 4K (`4096×2048`)** em 1 único `.webp` de **223 KB** (com prévia progressiva 2K de 60 KB para abertura instantânea), costurado com *blending* multibanda (pirâmide Laplaciana) a partir de 5 painéis capa de revista alinhados à base Cycles do `cozinha2.blend`.
+- **Motor WebGL nativo sem dependências externas (~31 KB totais de código)** com projeção retilínea (verticais 100% retas, zero olho de peixe), inércia física ao arrastar e transição contínua girando a câmera entre as 5 vistas pré-selecionadas.
 
 ## Controles
-- **Mouse / Arraste / Giroscópio:** paralaxe 3D suave
-- **Scroll / Duplo clique:** zoom para inspecionar detalhes
-- **Teclas `1–5` ou `←` `→`:** alternar entre as 5 vistas
-- **`I`:** painel de diagnóstico (FPS, peso dos assets, VRAM e RAM)
+- **Arrastar com mouse/dedo (ou giroscópio no celular):** girar a cabeça livremente 360°
+- **Botões embaixo, setas `←` `→` ou teclas `1–5`:** girar automaticamente até cada vista pré-selecionada
+- **Scroll / Pinça / Duplo clique:** zoom suave nos detalhes
+- **`Espaço`:** ligar/pausar giro automático cinematográfico
+- **`I`:** painel de diagnóstico (FPS, peso WebP, VRAM, RAM, ângulo/FOV)
 - **`F`:** tela cheia
