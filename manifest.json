@@ -1,9 +1,12 @@
 {
-  "project": "Cozinha 2 — Tour 360° Editorial (Modo Dia)",
-  "pano4k": "assets/cozinha2_pano_dia.webp",
-  "panoFast": "assets/cozinha2_pano_dia_fast.webp",
-  "panoBytes": 228678,
-  "panoFastBytes": 61478,
+  "project": "Cozinha 2 — Tour 360° 8K Editorial (Modo Dia)",
+  "mode": "cubemap",
+  "cube8k": "assets/cube_8k",
+  "cubeFast": "assets/cube_fast",
+  "cube8kBytes": 887856,
+  "cubeFastBytes": 62924,
+  "faceSize8k": 2048,
+  "faceSizeFast": 512,
   "initialView": 1,
   "views": [
     {
@@ -11,38 +14,38 @@
       "title": "Torre café / geladeira",
       "short": "Torre café",
       "yaw": -136,
-      "pitch": -2,
+      "pitch": -3,
       "fov": 56
     },
     {
       "id": "pia",
       "title": "Cooktop + pia",
       "short": "Cooktop + pia",
-      "yaw": -54,
+      "yaw": -52,
       "pitch": -5,
-      "fov": 54
+      "fov": 52
     },
     {
       "id": "bancada",
       "title": "Bancada + cafeteira",
       "short": "Bancada",
-      "yaw": 16,
+      "yaw": 18,
       "pitch": -5,
-      "fov": 56
+      "fov": 54
     },
     {
       "id": "mesa",
       "title": "Península + mesa",
       "short": "Mesa + janelas",
-      "yaw": 84,
+      "yaw": 82,
       "pitch": -4,
-      "fov": 58
+      "fov": 56
     },
     {
       "id": "quadro",
       "title": "Parede + quadro",
       "short": "Quadro",
-      "yaw": 152,
+      "yaw": 146,
       "pitch": -2,
       "fov": 58
     }

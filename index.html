@@ -3,31 +3,31 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Cozinha 2 — Tour 360° Editorial (Modo Dia)</title>
-  <meta name="description" content="Experiência interativa 360° da Cozinha 2 em modo Dia: gire a cabeça livremente ou navegue entre as vistas pré-selecionadas em qualidade capa de revista.">
-  <meta property="og:title" content="Cozinha 2 — Tour 360° Editorial">
-  <meta property="og:description" content="Panorama 360° 4K em WebP com giro de cabeça contínuo em WebGL nativo ultraleve.">
-  <meta property="og:image" content="assets/cozinha2_pano_dia_fast.webp">
+  <title>Cozinha 2 — Tour 360° 8K Editorial (Modo Dia)</title>
+  <meta name="description" content="Experiência interativa 360° 8K da Cozinha 2 em modo Dia: gire a cabeça livremente e dê zoom nítido nos detalhes em qualidade capa de revista.">
+  <meta property="og:title" content="Cozinha 2 — Tour 360° 8K Editorial">
+  <meta property="og:description" content="Cubemap 8K (6 faces 2048×2048 em WebP) com giro de cabeça contínuo em WebGL nativo ultraleve.">
+  <meta property="og:image" content="assets/cube_fast/nz.webp">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161412'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23e6d5b8' stroke-width='2.5'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="stage">
-    <canvas id="glcanvas" aria-label="Tour 360° interativo da Cozinha 2"></canvas>
+    <canvas id="glcanvas" aria-label="Tour 360° 8K interativo da Cozinha 2"></canvas>
 
     <!-- Carregamento progressivo ultrarrápido -->
     <div id="loader" role="status" aria-live="polite">
       <div class="loader-card">
-        <div class="loader-brand">COZINHA 2 · 360°</div>
+        <div class="loader-brand">COZINHA 2 · 360° 8K</div>
         <div class="loader-bar"><span id="loaderFill"></span></div>
-        <div class="loader-sub" id="loaderText">Carregando panorama…</div>
+        <div class="loader-sub" id="loaderText">Carregando cubemap…</div>
       </div>
     </div>
 
     <!-- Cabeçalho flutuante editorial -->
     <header class="hud-top">
       <div class="title-block">
-        <span class="eyebrow">MODO DIA · TOUR 360° CAPA DE REVISTA</span>
+        <span class="eyebrow">MODO DIA · CUBEMAP 8K CAPA DE REVISTA</span>
         <h1>Cozinha 2 <span class="sep">·</span> <span id="viewTitle">Cooktop + pia</span></h1>
       </div>
       <div class="actions">
@@ -54,17 +54,17 @@
       </div>
       <dl class="stats-grid">
         <div><dt>FPS</dt><dd id="statFps">--</dd></div>
-        <div><dt>Panorama WebP</dt><dd id="statDisk">--</dd></div>
-        <div><dt>VRAM (1 textura)</dt><dd id="statVram">--</dd></div>
+        <div><dt>Cubemap 8K WebP</dt><dd id="statDisk">--</dd></div>
+        <div><dt>VRAM (6 faces)</dt><dd id="statVram">--</dd></div>
         <div><dt>JS Heap (RAM)</dt><dd id="statHeap">--</dd></div>
-        <div><dt>Engine JS</dt><dd id="statEngine">WebGL nativo</dd></div>
+        <div><dt>Engine JS</dt><dd id="statEngine">WebGL samplerCube</dd></div>
         <div><dt>Câmera</dt><dd id="statCam">--</dd></div>
       </dl>
-      <p class="stats-note">Projeção retilínea 360° em 1 única textura WebP (sem malha 3D pesada nem luzes dinâmicas). Carregamento progressivo 2K → 4K.</p>
+      <p class="stats-note">Cubemap 6×2048px (equivalente a 8K horizontal) com mipmaps trilineares e filtro anisotrópico. Abertura progressiva 512px → 2048px.</p>
     </aside>
 
     <!-- Dica inicial discreta -->
-    <div id="hintPill" class="hint-pill">Arraste para virar a cabeça 360° · Scroll para zoom · Clique nas vistas ou teclas 1–5</div>
+    <div id="hintPill" class="hint-pill">Arraste para virar a cabeça 360° · Scroll/duplo clique para zoom 8K · Teclas 1–5</div>
 
     <!-- Barra inferior de vistas pré-selecionadas -->
     <nav class="hud-bottom" aria-label="Vistas da Cozinha 2">

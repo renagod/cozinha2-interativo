@@ -1,6 +1,6 @@
-// Cozinha 2 — Visualizador WebGL 360° Retilíneo Ultraleve (Giro de Cabeça Contínuo)
-// 1 única textura WebP (carregamento progressivo 2K -> 4K), projeção perspectiva sem distorção,
-// inércia suave ao arrastar e transição cinematográfica contínua entre vistas pré-selecionadas.
+// Cozinha 2 — Visualizador WebGL Cubemap 8K (6×2048px) Ultraleve com Giro Contínuo de Cabeça
+// Hardware samplerCube com mipmaps + filtro anisotrópico, zero distorção olho de peixe,
+// carregamento progressivo 512px -> 2048px e transições contínuas entre vistas pré-selecionadas.
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -15,37 +15,27 @@ const FRAG_SRC = `
 precision highp float;
 varying vec2 vNdc;
 
-uniform sampler2D uPano;
+uniform samplerCube uCube;
 uniform float uYaw;       // radianos
 uniform float uPitch;     // radianos
 uniform float uTanHalfV;  // tan(vfov / 2)
 uniform float uAspect;    // canvas width / height
 
-const float PI = 3.14159265359;
-const float TWO_PI = 6.28318530718;
-
 void main() {
-  // Raio local da câmera retilínea (verticais 100% retas, zero olho de peixe)
+  // Raio retilíneo da câmera (verticais 100% retas, zero olho de peixe)
   vec3 r = normalize(vec3(vNdc.x * uTanHalfV * uAspect, vNdc.y * uTanHalfV, 1.0));
 
-  // Rotação de pitch (olhar para cima/baixo)
+  // Rotação de pitch (olhar cima/baixo)
   float cp = cos(uPitch);
   float sp = sin(uPitch);
   vec3 rp = vec3(r.x, r.y * cp + r.z * sp, -r.y * sp + r.z * cp);
 
-  // Rotação de yaw (virar a cabeça 360° à esquerda/direita)
+  // Rotação de yaw (virar a cabeça 360°)
   float cy = cos(uYaw);
   float sy = sin(uYaw);
   vec3 w = vec3(rp.x * cy + rp.z * sy, rp.y, -rp.x * sy + rp.z * cy);
 
-  // Projeção esférica -> UV equiretangular
-  float yaw = atan(w.x, w.z);
-  float pitch = asin(clamp(w.y, -1.0, 1.0));
-
-  float u = fract(0.5 + yaw / TWO_PI);
-  float v = clamp(0.5 - pitch / PI, 0.0005, 0.9995);
-
-  gl_FragColor = texture2D(uPano, vec2(u, v));
+  gl_FragColor = textureCube(uCube, w);
 }
 `;
 
@@ -65,6 +55,12 @@ if (!gl) {
   document.getElementById('loaderText').textContent = 'WebGL indisponível neste navegador.';
   throw new Error('WebGL unavailable');
 }
+
+const anisoExt =
+  gl.getExtension('EXT_texture_filter_anisotropic') ||
+  gl.getExtension('MOZ_EXT_texture_filter_anisotropic') ||
+  gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
 
 const elLoader = document.getElementById('loader');
 const elLoaderFill = document.getElementById('loaderFill');
@@ -101,35 +97,43 @@ gl.enableVertexAttribArray(locPos);
 gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
 const U = {
-  pano: gl.getUniformLocation(prog, 'uPano'),
+  cube: gl.getUniformLocation(prog, 'uCube'),
   yaw: gl.getUniformLocation(prog, 'uYaw'),
   pitch: gl.getUniformLocation(prog, 'uPitch'),
   tanHalfV: gl.getUniformLocation(prog, 'uTanHalfV'),
   aspect: gl.getUniformLocation(prog, 'uAspect'),
 };
-gl.uniform1i(U.pano, 0);
+gl.uniform1i(U.cube, 0);
 
-// ---------- Estado da câmera & textura ----------
+const FACE_SPECS = [
+  ['px', gl.TEXTURE_CUBE_MAP_POSITIVE_X],
+  ['nx', gl.TEXTURE_CUBE_MAP_NEGATIVE_X],
+  ['py', gl.TEXTURE_CUBE_MAP_POSITIVE_Y],
+  ['ny', gl.TEXTURE_CUBE_MAP_NEGATIVE_Y],
+  ['pz', gl.TEXTURE_CUBE_MAP_POSITIVE_Z],
+  ['nz', gl.TEXTURE_CUBE_MAP_NEGATIVE_Z],
+];
+
+// ---------- Estado da câmera & cubemap ----------
 let manifest = null;
 let views = [];
 let activeIdx = 0;
-let panoTex = null;
-let texW = 0;
-let texH = 0;
+let cubeTex = null;
+let faceSize = 0;
 let vramBytes = 0;
 
 const cam = {
-  yaw: -56 * DEG,
-  pitch: -3 * DEG,
-  fov: 58 * DEG,       // vertical FOV
+  yaw: -52 * DEG,
+  pitch: -5 * DEG,
+  fov: 52 * DEG,
   velYaw: 0,
   velPitch: 0,
-  targetFov: 58 * DEG,
+  targetFov: 52 * DEG,
   dragging: false,
   lastX: 0,
   lastY: 0,
   pinchDist: 0,
-  anim: null,          // { fromYaw, dYaw, fromPitch, dPitch, fromFov, dFov, start, dur }
+  anim: null,
   autoSpin: false,
   gyro: false,
   interacted: false,
@@ -137,7 +141,7 @@ const cam = {
 
 const MIN_PITCH = -58 * DEG;
 const MAX_PITCH = 52 * DEG;
-const MIN_FOV = 28 * DEG;
+const MIN_FOV = 22 * DEG;   // zoom forte (~2.5x) ainda dentro da faixa nítida 8K!
 const MAX_FOV = 74 * DEG;
 
 function wrapAngle(a) {
@@ -152,26 +156,7 @@ function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function uploadPanorama(img) {
-  const tex = gl.createTexture();
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-  if (panoTex) gl.deleteTexture(panoTex);
-  panoTex = tex;
-  texW = img.width;
-  texH = img.height;
-  vramBytes = texW * texH * 4;
-}
-
 async function fetchBitmap(url) {
-  if (window.__INLINE_ASSETS__ && window.__INLINE_ASSETS__[url]) {
-    url = window.__INLINE_ASSETS__[url];
-  }
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`Erro ao carregar ${url}`);
   const blob = await resp.blob();
@@ -182,6 +167,42 @@ async function fetchBitmap(url) {
     im.onerror = reject;
     im.src = URL.createObjectURL(blob);
   });
+}
+
+async function loadCubemap(baseDir) {
+  const bitmaps = await Promise.all(
+    FACE_SPECS.map(([name]) => fetchBitmap(`${baseDir}/${name}.webp`))
+  );
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+  FACE_SPECS.forEach(([, target], i) => {
+    gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmaps[i]);
+  });
+
+  const sz = bitmaps[0].width;
+  const isPot = (sz & (sz - 1)) === 0;
+  gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  if (isPot) {
+    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    if (anisoExt && maxAniso > 1) {
+      gl.texParameterf(gl.TEXTURE_CUBE_MAP, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+    }
+  } else {
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+
+  bitmaps.forEach((b) => b.close && b.close());
+  if (cubeTex) gl.deleteTexture(cubeTex);
+  cubeTex = tex;
+  faceSize = sz;
+  // 6 faces * RGBA8 * ~1.333 (com cadeia de mipmaps)
+  vramBytes = Math.round(6 * sz * sz * 4 * (isPot ? 1.333 : 1));
 }
 
 // ---------- Navegação por giro contínuo de cabeça ----------
@@ -195,8 +216,8 @@ function goToView(idx, instant = false) {
   cam.velPitch = 0;
 
   const targetYaw = v.yaw * DEG;
-  const targetPitch = (v.pitch ?? -3) * DEG;
-  const targetFov = (v.fov ?? 58) * DEG;
+  const targetPitch = (v.pitch ?? -4) * DEG;
+  const targetFov = (v.fov ?? 54) * DEG;
 
   if (instant) {
     cam.yaw = targetYaw;
@@ -207,7 +228,6 @@ function goToView(idx, instant = false) {
   } else {
     const dYaw = shortestDelta(cam.yaw, targetYaw);
     const dPitch = targetPitch - cam.pitch;
-    // Duração proporcional ao ângulo girado (mais natural: 0.75s para giros curtos, até 1.35s para giro oposto)
     const ang = Math.hypot(dYaw, dPitch);
     const dur = Math.round(680 + Math.min(1, ang / Math.PI) * 680);
     cam.anim = {
@@ -237,7 +257,6 @@ function updateActiveUi(idx) {
   });
 }
 
-// Atualiza destaque da vista mais próxima quando a pessoa gira livremente com o mouse
 function syncNearestViewLabel() {
   if (!views.length || cam.anim) return;
   let best = 0;
@@ -318,7 +337,6 @@ canvas.addEventListener('pointermove', (e) => {
   cam.lastX = e.clientX;
   cam.lastY = e.clientY;
 
-  // Sensibilidade proporcional ao FOV atual (mais preciso quando está com zoom)
   const scale = (cam.fov / Math.max(300, canvas.clientHeight)) * 1.15;
   const dYaw = -dx * scale;
   const dPitch = dy * scale;
@@ -355,7 +373,7 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('dblclick', () => {
   markInteracted();
   cam.anim = null;
-  cam.targetFov = cam.targetFov < 44 * DEG ? 58 * DEG : 38 * DEG;
+  cam.targetFov = cam.targetFov < 38 * DEG ? 54 * DEG : 26 * DEG;
 });
 
 document.getElementById('btnPrev').addEventListener('click', () => {
@@ -412,7 +430,6 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Giroscópio opcional em celulares
 if ('DeviceOrientationEvent' in window && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
   elBtnGyro.classList.remove('hidden');
   let baseAlpha = null;
@@ -463,7 +480,7 @@ function updateStats(now) {
   if (now - fpsLast >= 500) {
     const fps = Math.round((fpsFrames * 1000) / Math.max(1, now - fpsLast));
     document.getElementById('statFps').textContent = `${fps} fps`;
-    document.getElementById('statVram').textContent = `${formatSize(vramBytes)} (${texW}×${texH})`;
+    document.getElementById('statVram').textContent = `${formatSize(vramBytes)} (6×${faceSize}²)`;
     document.getElementById('statHeap').textContent = performance.memory
       ? formatSize(performance.memory.usedJSHeapSize)
       : 'n/d';
@@ -481,9 +498,8 @@ function render(now) {
   lastNow = now;
   updateStats(now);
 
-  if (!panoTex) return;
+  if (!cubeTex) return;
 
-  // Animação suave de giro de cabeça entre vistas pré-selecionadas
   if (cam.anim) {
     const t = Math.min(1, (now - cam.anim.start) / cam.anim.dur);
     const e = easeInOutCubic(t);
@@ -492,7 +508,6 @@ function render(now) {
     cam.fov = cam.anim.fromFov + cam.anim.dFov * e;
     if (t >= 1) cam.anim = null;
   } else {
-    // Inércia natural após soltar o arraste
     if (!cam.dragging) {
       if (Math.abs(cam.velYaw) > 0.001 || Math.abs(cam.velPitch) > 0.001) {
         cam.yaw = wrapAngle(cam.yaw + cam.velYaw * dt);
@@ -506,12 +521,11 @@ function render(now) {
         syncNearestViewLabel();
       }
     }
-    // Zoom suave
     cam.fov += (cam.targetFov - cam.fov) * (1 - Math.exp(-10 * dt));
   }
 
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, panoTex);
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubeTex);
   gl.uniform1f(U.yaw, cam.yaw);
   gl.uniform1f(U.pitch, cam.pitch);
   gl.uniform1f(U.tanHalfV, Math.tan(cam.fov * 0.5));
@@ -519,40 +533,31 @@ function render(now) {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
-// ---------- Inicialização progressiva (2K instantâneo -> 4K nítido) ----------
+// ---------- Inicialização progressiva (512px instantâneo -> 2048px 8K) ----------
 async function init() {
   try {
-    manifest = window.__INLINE_MANIFEST__
-      ? window.__INLINE_MANIFEST__
-      : await (await fetch('manifest.json')).json();
-
+    manifest = await (await fetch('manifest.json')).json();
     views = manifest.views;
     buildPills();
 
-    if (manifest.panoBytes) {
-      document.getElementById('statDisk').textContent = formatSize(manifest.panoBytes);
+    if (manifest.cube8kBytes) {
+      document.getElementById('statDisk').textContent = formatSize(manifest.cube8kBytes);
     }
 
-    elLoaderFill.style.width = '40%';
-    elLoaderText.textContent = 'Abrindo panorama…';
+    elLoaderFill.style.width = '45%';
+    elLoaderText.textContent = 'Abrindo cubemap…';
 
-    // Carrega versão 2K primeiro para abertura quase instantânea (~150 KB)
-    const fastBmp = await fetchBitmap(manifest.panoFast || manifest.pano4k);
-    uploadPanorama(fastBmp);
-    if (fastBmp.close) fastBmp.close();
-
+    // 1. Prévia leve (6x512px) para abertura quase instantânea
+    await loadCubemap(manifest.cubeFast);
     goToView(manifest.initialView ?? 1, true);
     elLoaderFill.style.width = '100%';
     requestAnimationFrame(render);
     setTimeout(() => elLoader.classList.add('done'), 160);
 
-    // Faz upgrade silencioso para 4K se a GPU suportar texturas >= 4096px
-    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
-    if (manifest.pano4k && manifest.pano4k !== manifest.panoFast && maxTex >= 4096) {
-      fetchBitmap(manifest.pano4k).then((hiBmp) => {
-        uploadPanorama(hiBmp);
-        if (hiBmp.close) hiBmp.close();
-      }).catch(() => {});
+    // 2. Upgrade silencioso para 6x2048px (8K horizontal) em segundo plano
+    const maxCube = gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE) || 2048;
+    if (manifest.cube8k && maxCube >= 2048) {
+      loadCubemap(manifest.cube8k).catch((err) => console.warn('Upgrade 8K falhou:', err));
     }
   } catch (err) {
     elLoaderText.textContent = `Erro: ${err.message}`;
