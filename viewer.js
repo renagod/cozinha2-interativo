@@ -1,6 +1,12 @@
-// Cozinha 2 — Visualizador WebGL Cubemap 8K (6×2048px) Ultraleve com Giro Contínuo de Cabeça
-// Hardware samplerCube com mipmaps + filtro anisotrópico, zero distorção olho de peixe,
-// carregamento progressivo 512px -> 2048px e transições contínuas entre vistas pré-selecionadas.
+// Cozinha 2 — Visualizador WebGL Street View 360° (3 Pontos Navegáveis)
+// - Projeção direta 1-passada (paredes 2048px, teto/piso 1024px com upscale transparente para POT)
+// - Anéis discretos projetados no chão nas coordenadas reais (X, Y, Z) do cozinha2.blend
+// - Transição suave dolly + crossfade mantendo a direção do olhar
+// - Apenas 1 cubemap ativo na VRAM (liberação imediata da textura anterior ao andar)
+// - Versionamento de URL (?v=...) contra cache antigo no Safari iOS
+// - Limite de zoom calibrado pela densidade real em px/grau (retrato e paisagem)
+
+const MANIFEST_BUST = '20261225-sv1';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -15,27 +21,38 @@ const FRAG_SRC = `
 precision highp float;
 varying vec2 vNdc;
 
-uniform samplerCube uCube;
-uniform float uYaw;       // radianos
-uniform float uPitch;     // radianos
-uniform float uTanHalfV;  // tan(vfov / 2)
-uniform float uAspect;    // canvas width / height
+uniform samplerCube uCubeA;
+uniform samplerCube uCubeB;
+uniform float uMix;        // 0 = A, 1 = B
+uniform float uDollyAmt;   // intensidade do efeito dolly durante a caminhada
+uniform vec3 uDollyDir;    // vetor unitário (wx, wy, wz) na direção do passo
+uniform float uYaw;        // radianos
+uniform float uPitch;      // radianos
+uniform float uTanHalfV;   // tan(vfov / 2)
+uniform float uAspect;     // canvas width / height
 
 void main() {
-  // Raio retilíneo da câmera (verticais 100% retas, zero olho de peixe)
   vec3 r = normalize(vec3(vNdc.x * uTanHalfV * uAspect, vNdc.y * uTanHalfV, 1.0));
 
-  // Rotação de pitch (olhar cima/baixo)
   float cp = cos(uPitch);
   float sp = sin(uPitch);
   vec3 rp = vec3(r.x, r.y * cp + r.z * sp, -r.y * sp + r.z * cp);
 
-  // Rotação de yaw (virar a cabeça 360°)
   float cy = cos(uYaw);
   float sy = sin(uYaw);
   vec3 w = vec3(rp.x * cy + rp.z * sy, rp.y, -rp.x * sy + rp.z * cy);
 
-  gl_FragColor = textureCube(uCube, w);
+  if (uMix <= 0.001) {
+    gl_FragColor = textureCube(uCubeA, w);
+    return;
+  }
+
+  // Efeito óptico dolly-in suave no ponto de origem e dolly-out suave no destino
+  vec3 wA = normalize(w - uDollyDir * (uDollyAmt * uMix * 0.22));
+  vec3 wB = normalize(w + uDollyDir * (uDollyAmt * (1.0 - uMix) * 0.16));
+  vec4 colA = textureCube(uCubeA, wA);
+  vec4 colB = textureCube(uCubeB, wB);
+  gl_FragColor = mix(colA, colB, uMix);
 }
 `;
 
@@ -65,8 +82,10 @@ const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX
 const elLoader = document.getElementById('loader');
 const elLoaderFill = document.getElementById('loaderFill');
 const elLoaderText = document.getElementById('loaderText');
+const elNodeTitle = document.getElementById('nodeTitle');
 const elViewTitle = document.getElementById('viewTitle');
-const elPills = document.getElementById('viewPills');
+const elPills = document.getElementById('nodePills');
+const elFloorLayer = document.getElementById('floorLayer');
 const elHint = document.getElementById('hintPill');
 const elStatsPanel = document.getElementById('statsPanel');
 const elBtnStats = document.getElementById('btnStats');
@@ -97,13 +116,18 @@ gl.enableVertexAttribArray(locPos);
 gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
 const U = {
-  cube: gl.getUniformLocation(prog, 'uCube'),
+  cubeA: gl.getUniformLocation(prog, 'uCubeA'),
+  cubeB: gl.getUniformLocation(prog, 'uCubeB'),
+  mix: gl.getUniformLocation(prog, 'uMix'),
+  dollyAmt: gl.getUniformLocation(prog, 'uDollyAmt'),
+  dollyDir: gl.getUniformLocation(prog, 'uDollyDir'),
   yaw: gl.getUniformLocation(prog, 'uYaw'),
   pitch: gl.getUniformLocation(prog, 'uPitch'),
   tanHalfV: gl.getUniformLocation(prog, 'uTanHalfV'),
   aspect: gl.getUniformLocation(prog, 'uAspect'),
 };
-gl.uniform1i(U.cube, 0);
+gl.uniform1i(U.cubeA, 0);
+gl.uniform1i(U.cubeB, 1);
 
 const FACE_SPECS = [
   ['px', gl.TEXTURE_CUBE_MAP_POSITIVE_X],
@@ -114,21 +138,25 @@ const FACE_SPECS = [
   ['nz', gl.TEXTURE_CUBE_MAP_NEGATIVE_Z],
 ];
 
-// ---------- Estado da câmera & cubemap ----------
+// ---------- Estado Street View & GPU ----------
 let manifest = null;
-let views = [];
-let activeIdx = 0;
-let cubeTex = null;
-let faceSize = 0;
+let nodes = [];
+let activeNodeIdx = 0;
+let cubeTexA = null;
+let cubeTexB = null;
+let activeFaceSize = 512;
 let vramBytes = 0;
+let loadToken = 0;
+let transition = null; // { start, dur, dir:[x,y,z], targetNodeIdx }
+let floorEls = new Map();
 
 const cam = {
-  yaw: -52 * DEG,
-  pitch: -5 * DEG,
-  fov: 52 * DEG,
+  yaw: 0,
+  pitch: -4 * DEG,
+  fov: 56 * DEG,
   velYaw: 0,
   velPitch: 0,
-  targetFov: 52 * DEG,
+  targetFov: 56 * DEG,
   dragging: false,
   lastX: 0,
   lastY: 0,
@@ -139,29 +167,40 @@ const cam = {
   interacted: false,
 };
 
-const MIN_PITCH = -54 * DEG;
-const MAX_PITCH = 48 * DEG;
-const MIN_AXIS_FOV = 24 * DEG; // garante >= 24° tanto na horizontal quanto na vertical (sem borrar no celular)
+const MIN_PITCH = -56 * DEG;
+const MAX_PITCH = 52 * DEG;
 const MAX_VFOV = 78 * DEG;
 
 function getAspect() {
   return canvas.width / Math.max(1, canvas.height);
 }
 
-function getMinFov() {
-  const aspect = getAspect();
-  if (aspect >= 1) return MIN_AXIS_FOV;
-  // Em telas verticais (celular), limita o vFOV para que o hFOV nunca fique menor que 24°
-  const minForH = 2 * Math.atan(Math.tan(MIN_AXIS_FOV * 0.5) / Math.max(0.35, aspect));
-  return Math.min(MAX_VFOV - 8 * DEG, Math.max(MIN_AXIS_FOV, minForH));
+// Calibrado pela densidade real em px/grau da textura das paredes (sempre >= 1:1 real)
+function getTexturePxPerDeg() {
+  return Math.max(512, activeFaceSize) / 90.0; // 2048px -> 22.76 px/grau
 }
 
-function getDefaultFov(baseFovDeg = 54) {
+function getMinFov() {
+  const aspect = getAspect();
+  const pxPerDeg = getTexturePxPerDeg();
+  // Permite no máximo 1.15x de oversampling em telas HiDPI (nunca borra)
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxOversample = dpr >= 1.5 ? 1.2 : 1.05;
+
+  const minVFovByPx = (canvas.height / (pxPerDeg * maxOversample)) * DEG;
+  const minHFovByPx = (canvas.width / (pxPerDeg * maxOversample)) * DEG;
+  const minVFovFromH = 2 * Math.atan(Math.tan(Math.min(72 * DEG, minHFovByPx) * 0.5) / Math.max(0.35, aspect));
+
+  const hardFloor = 22 * DEG;
+  const minReq = Math.max(hardFloor, minVFovByPx, minVFovFromH);
+  return Math.min(MAX_VFOV - 6 * DEG, minReq);
+}
+
+function getDefaultFov(baseFovDeg = 56) {
   const aspect = getAspect();
   const base = baseFovDeg * DEG;
   if (aspect >= 1) return Math.max(getMinFov(), Math.min(MAX_VFOV, base));
-  // Em retrato, abre um pouco o vFOV inicial para enquadrar a cozinha confortavelmente
-  return Math.min(MAX_VFOV, Math.max(getMinFov() + 14 * DEG, base * 1.25));
+  return Math.min(MAX_VFOV, Math.max(getMinFov() + 10 * DEG, base * 1.22));
 }
 
 function clampFov(f) {
@@ -172,45 +211,61 @@ function wrapAngle(a) {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
-function shortestDelta(from, to) {
-  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
-}
-
 function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
+// Resize helper para manter todas as 6 faces POT com a mesma dimensão (ex: py/ny 1024 -> 2048)
+function ensureSquareSize(bitmap, targetSize) {
+  if (bitmap.width === targetSize && bitmap.height === targetSize) return bitmap;
+  const c = document.createElement('canvas');
+  c.width = targetSize;
+  c.height = targetSize;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, targetSize, targetSize);
+  return c;
+}
+
 async function fetchBitmap(url) {
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Erro ao carregar ${url}`);
+  const resp = await fetch(url, { cache: 'default' });
+  if (!resp.ok) throw new Error(`Erro ao carregar ${url} (${resp.status})`);
   const blob = await resp.blob();
   if ('createImageBitmap' in window) return createImageBitmap(blob);
   return new Promise((resolve, reject) => {
     const im = new Image();
-    im.onload = () => resolve(im);
-    im.onerror = reject;
-    im.src = URL.createObjectURL(blob);
+    const objUrl = URL.createObjectURL(blob);
+    im.onload = () => { URL.revokeObjectURL(objUrl); resolve(im); };
+    im.onerror = (err) => { URL.revokeObjectURL(objUrl); reject(err); };
+    im.src = objUrl;
   });
 }
 
-async function loadCubemap(baseDir) {
+async function createCubemapTexture(baseDir, version) {
+  const qs = version ? `?v=${encodeURIComponent(version)}` : '';
   const bitmaps = await Promise.all(
-    FACE_SPECS.map(([name]) => fetchBitmap(`${baseDir}/${name}.webp`))
+    FACE_SPECS.map(([name]) => fetchBitmap(`${baseDir}/${name}.webp${qs}`))
   );
+
+  // Maior dimensão entre as 6 faces (ex.: paredes 2048px, teto/piso 1024px)
+  const targetSize = Math.max(...bitmaps.map((b) => b.width));
+  const isPot = (targetSize & (targetSize - 1)) === 0;
+
   const tex = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
 
   FACE_SPECS.forEach(([, target], i) => {
-    gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmaps[i]);
+    const src = ensureSquareSize(bitmaps[i], targetSize);
+    gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
   });
 
-  const sz = bitmaps[0].width;
-  const isPot = (sz & (sz - 1)) === 0;
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
   if (isPot) {
     gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
     gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -222,92 +277,226 @@ async function loadCubemap(baseDir) {
   }
 
   bitmaps.forEach((b) => b.close && b.close());
-  if (cubeTex) gl.deleteTexture(cubeTex);
-  cubeTex = tex;
-  faceSize = sz;
-  // 6 faces * RGBA8 * ~1.333 (com cadeia de mipmaps)
-  vramBytes = Math.round(6 * sz * sz * 4 * (isPot ? 1.333 : 1));
+  const bytes = Math.round(6 * targetSize * targetSize * 4 * (isPot ? 1.333 : 1));
+  return { tex, size: targetSize, vramBytes: bytes };
 }
 
-// ---------- Navegação por giro contínuo de cabeça ----------
-function goToView(idx, instant = false) {
-  if (idx < 0 || idx >= views.length) return;
-  const v = views[idx];
-  activeIdx = idx;
+function replaceActiveTexture(res) {
+  if (cubeTexA) gl.deleteTexture(cubeTexA);
+  cubeTexA = res.tex;
+  activeFaceSize = res.size;
+  vramBytes = res.vramBytes;
+  cam.targetFov = clampFov(cam.targetFov);
+  cam.fov = clampFov(cam.fov);
+}
+
+// ---------- Navegação Street View entre os 3 nós ----------
+async function walkToNode(targetIdx, { instant = false } = {}) {
+  if (targetIdx < 0 || targetIdx >= nodes.length) return;
+  if (!instant && targetIdx === activeNodeIdx && !transition) return;
+
+  const myToken = ++loadToken;
+  const fromNode = nodes[activeNodeIdx];
+  const toNode = nodes[targetIdx];
+  const ver = manifest.version || MANIFEST_BUST;
+
   cam.autoSpin = false;
   elBtnAuto.classList.remove('active');
   cam.velYaw = 0;
   cam.velPitch = 0;
 
-  const targetYaw = v.yaw * DEG;
-  const targetPitch = (v.pitch ?? -4) * DEG;
-  const targetFov = getDefaultFov(v.fov ?? 54);
+  updatePillsState(targetIdx, true);
 
-  if (instant) {
-    cam.yaw = targetYaw;
-    cam.pitch = targetPitch;
-    cam.fov = targetFov;
-    cam.targetFov = targetFov;
-    cam.anim = null;
-  } else {
-    const dYaw = shortestDelta(cam.yaw, targetYaw);
-    const dPitch = targetPitch - cam.pitch;
-    const ang = Math.hypot(dYaw, dPitch);
-    const dur = Math.round(680 + Math.min(1, ang / Math.PI) * 680);
-    cam.anim = {
-      fromYaw: cam.yaw,
-      dYaw,
-      fromPitch: cam.pitch,
-      dPitch,
-      fromFov: cam.fov,
-      dFov: targetFov - cam.fov,
-      start: performance.now(),
-      dur,
-    };
-    cam.targetFov = targetFov;
+  // 1. Carrega primeiro a prévia 512px do destino para resposta imediata
+  const fastRes = await createCubemapTexture(toNode.cubeFast, ver);
+  if (myToken !== loadToken) {
+    gl.deleteTexture(fastRes.tex);
+    return;
   }
 
-  updateActiveUi(idx);
+  if (instant || !cubeTexA) {
+    replaceActiveTexture(fastRes);
+    activeNodeIdx = targetIdx;
+    if (toNode.initialYaw != null) cam.yaw = toNode.initialYaw * DEG;
+    if (toNode.initialPitch != null) cam.pitch = toNode.initialPitch * DEG;
+    cam.fov = getDefaultFov(toNode.initialFov ?? 56);
+    cam.targetFov = cam.fov;
+    updateNodeUi();
+    rebuildFloorHotspots();
+  } else {
+    // Direção do passo em coordenadas WebGL cubemap (wx=dx, wy=0, wz=dy)
+    const dx = toNode.pos[0] - fromNode.pos[0];
+    const dy = toNode.pos[1] - fromNode.pos[1];
+    const len = Math.max(0.001, Math.hypot(dx, dy));
+    if (cubeTexB) gl.deleteTexture(cubeTexB);
+    cubeTexB = fastRes.tex;
+    transition = {
+      start: performance.now(),
+      dur: 540,
+      dir: [dx / len, 0.0, dy / len],
+      targetNodeIdx: targetIdx,
+      targetSize: fastRes.size,
+      targetVram: fastRes.vramBytes,
+    };
+    activeNodeIdx = targetIdx;
+    updateNodeUi();
+    rebuildFloorHotspots();
+  }
+
+  // 2. Upgrade silencioso para HD (2048px paredes, 1024px teto/piso) e libera textura anterior
+  const maxCube = gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE) || 2048;
+  if (toNode.cubeHd && maxCube >= 2048) {
+    try {
+      const hdRes = await createCubemapTexture(toNode.cubeHd, ver);
+      if (myToken !== loadToken) {
+        gl.deleteTexture(hdRes.tex);
+        return;
+      }
+      if (transition) {
+        // Troca o destino da transição já em curso para o HD
+        if (cubeTexB) gl.deleteTexture(cubeTexB);
+        cubeTexB = hdRes.tex;
+        transition.targetSize = hdRes.size;
+        transition.targetVram = hdRes.vramBytes;
+      } else {
+        replaceActiveTexture(hdRes);
+      }
+      updatePillsState(activeNodeIdx, false);
+    } catch (err) {
+      console.warn('Upgrade HD falhou:', err);
+      updatePillsState(activeNodeIdx, false);
+    }
+  } else {
+    updatePillsState(activeNodeIdx, false);
+  }
 }
 
-function updateActiveUi(idx) {
-  const v = views[idx];
-  elViewTitle.textContent = v.title;
+function updateNodeUi() {
+  const n = nodes[activeNodeIdx];
+  elNodeTitle.textContent = n.name;
+  elViewTitle.textContent = n.subtitle ? `· ${n.subtitle}` : '';
+  if (n.hdBytes) {
+    document.getElementById('statDisk').textContent = formatSize(n.hdBytes);
+  }
+  updatePillsState(activeNodeIdx, false);
+}
+
+function updatePillsState(idx, loading) {
   elPills.querySelectorAll('.view-btn').forEach((btn, i) => {
     const on = i === idx;
     btn.classList.toggle('active', on);
+    btn.classList.toggle('loading', on && loading);
     btn.setAttribute('aria-selected', on ? 'true' : 'false');
     if (on) btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   });
 }
 
-function syncNearestViewLabel() {
-  if (!views.length || cam.anim) return;
-  let best = 0;
-  let bestDist = Infinity;
-  for (let i = 0; i < views.length; i++) {
-    const d = Math.abs(shortestDelta(cam.yaw, views[i].yaw * DEG));
-    if (d < bestDist) { bestDist = d; best = i; }
-  }
-  if (best !== activeIdx) {
-    activeIdx = best;
-    updateActiveUi(best);
-  }
-}
-
-function buildPills() {
+function buildNodePills() {
   elPills.innerHTML = '';
-  views.forEach((v, i) => {
+  nodes.forEach((n, i) => {
     const btn = document.createElement('button');
     btn.className = 'view-btn';
     btn.type = 'button';
     btn.role = 'tab';
-    btn.innerHTML = `<span class="idx">0${i + 1}</span><span>${v.short}</span>`;
+    btn.innerHTML = `<span class="idx">0${i + 1}</span><span>${n.short}</span>`;
     btn.addEventListener('click', () => {
       markInteracted();
-      goToView(i);
+      walkToNode(i);
     });
     elPills.appendChild(btn);
+  });
+}
+
+// ---------- Anéis discretos projetados no chão (Z = 0.02m) ----------
+function rebuildFloorHotspots() {
+  elFloorLayer.innerHTML = '';
+  floorEls.clear();
+  const curr = nodes[activeNodeIdx];
+  const links = curr.links || nodes.map((n) => n.id).filter((id) => id !== curr.id);
+
+  links.forEach((targetId) => {
+    const tIdx = nodes.findIndex((n) => n.id === targetId);
+    if (tIdx < 0 || tIdx === activeNodeIdx) return;
+    const target = nodes[tIdx];
+    const dist = Math.hypot(target.pos[0] - curr.pos[0], target.pos[1] - curr.pos[1]);
+
+    const btn = document.createElement('button');
+    btn.className = 'floor-ring hidden-node';
+    btn.type = 'button';
+    btn.setAttribute('aria-label', `Caminhar para ${target.name} (${dist.toFixed(1)} metros)`);
+    btn.innerHTML = `
+      <span class="floor-disc">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="18 15 12 9 6 15"></polyline>
+        </svg>
+      </span>
+      <span class="floor-label">${target.short}<span class="dist">${dist.toFixed(1)}m</span></span>
+    `;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      markInteracted();
+      walkToNode(tIdx);
+    });
+    elFloorLayer.appendChild(btn);
+    floorEls.set(tIdx, { el: btn, target });
+  });
+}
+
+function updateFloorHotspots() {
+  if (!nodes.length || !floorEls.size) return;
+  const curr = nodes[activeNodeIdx];
+  const cy = Math.cos(cam.yaw);
+  const sy = Math.sin(cam.yaw);
+  const cp = Math.cos(cam.pitch);
+  const sp = Math.sin(cam.pitch);
+  const tanHalfV = Math.tan(cam.fov * 0.5);
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  const cw = canvas.clientWidth;
+  const ch = canvas.clientHeight;
+
+  floorEls.forEach(({ el, target }) => {
+    // Vetor do olho atual até o ponto no chão (Z = 0.02 m) em coordenadas WebGL cubemap:
+    // wx = dx (Leste), wy = 0.02 - curr.z (Cima), wz = dy (Norte)
+    const wx = target.pos[0] - curr.pos[0];
+    const wy = 0.02 - curr.pos[2];
+    const wz = target.pos[1] - curr.pos[1];
+
+    // Inversa da rotação de yaw do shader:
+    // rp.x =  wx*cy - wz*sy
+    // rp.y =  wy
+    // rp.z =  wx*sy + wz*cy
+    const rpx = wx * cy - wz * sy;
+    const rpy = wy;
+    const rpz = wx * sy + wz * cy;
+
+    // Inversa da rotação de pitch do shader:
+    // r.x = rpx
+    // r.y = rpy*cp - rpz*sp
+    // r.z = rpy*sp + rpz*cp
+    const rx = rpx;
+    const ry = rpy * cp - rpz * sp;
+    const rz = rpy * sp + rpz * cp;
+
+    if (rz <= 0.25) {
+      el.classList.add('hidden-node');
+      return;
+    }
+
+    const ndcX = (rx / rz) / (tanHalfV * aspect);
+    const ndcY = (ry / rz) / tanHalfV;
+
+    if (Math.abs(ndcX) > 1.08 || Math.abs(ndcY) > 1.08) {
+      el.classList.add('hidden-node');
+      return;
+    }
+
+    const sx = (ndcX * 0.5 + 0.5) * cw;
+    const syScreen = (0.5 - ndcY * 0.5) * ch;
+    const dist = Math.hypot(wx, wz);
+    const scale = Math.max(0.72, Math.min(1.15, 1.85 / Math.max(1.0, dist)));
+
+    el.classList.remove('hidden-node');
+    el.style.transform = `translate(${sx.toFixed(1)}px, ${syScreen.toFixed(1)}px) translate(-50%, -50%) scale(${scale.toFixed(3)})`;
   });
 }
 
@@ -369,7 +558,6 @@ canvas.addEventListener('pointermove', (e) => {
   cam.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, cam.pitch + dPitch));
   cam.velYaw = dYaw * 14;
   cam.velPitch = dPitch * 14;
-  syncNearestViewLabel();
 });
 
 function endPointer(e) {
@@ -389,32 +577,29 @@ canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   markInteracted();
-  cam.anim = null;
-  const delta = Math.sign(e.deltaY) * 4.5 * DEG;
+  const delta = Math.sign(e.deltaY) * 4.2 * DEG;
   cam.targetFov = clampFov(cam.targetFov + delta);
 }, { passive: false });
 
 canvas.addEventListener('dblclick', () => {
   markInteracted();
-  cam.anim = null;
-  const defFov = getDefaultFov(views[activeIdx]?.fov ?? 54);
-  const zoomFov = getMinFov() + 2 * DEG;
+  const defFov = getDefaultFov(nodes[activeNodeIdx]?.initialFov ?? 56);
+  const zoomFov = getMinFov();
   const mid = (defFov + zoomFov) * 0.5;
   cam.targetFov = cam.targetFov < mid ? defFov : zoomFov;
 });
 
 document.getElementById('btnPrev').addEventListener('click', () => {
   markInteracted();
-  goToView((activeIdx - 1 + views.length) % views.length);
+  walkToNode((activeNodeIdx - 1 + nodes.length) % nodes.length);
 });
 document.getElementById('btnNext').addEventListener('click', () => {
   markInteracted();
-  goToView((activeIdx + 1) % views.length);
+  walkToNode((activeNodeIdx + 1) % nodes.length);
 });
 
 elBtnAuto.addEventListener('click', () => {
   markInteracted();
-  cam.anim = null;
   cam.autoSpin = !cam.autoSpin;
   elBtnAuto.classList.toggle('active', cam.autoSpin);
 });
@@ -439,15 +624,14 @@ document.getElementById('btnStatsClose').addEventListener('click', toggleStats);
 window.addEventListener('keydown', (e) => {
   if (e.key >= '1' && e.key <= '9') {
     const idx = Number(e.key) - 1;
-    if (idx < views.length) { markInteracted(); goToView(idx); }
+    if (idx < nodes.length) { markInteracted(); walkToNode(idx); }
   } else if (e.key === 'ArrowRight') {
-    markInteracted(); goToView((activeIdx + 1) % views.length);
+    markInteracted(); walkToNode((activeNodeIdx + 1) % nodes.length);
   } else if (e.key === 'ArrowLeft') {
-    markInteracted(); goToView((activeIdx - 1 + views.length) % views.length);
+    markInteracted(); walkToNode((activeNodeIdx - 1 + nodes.length) % nodes.length);
   } else if (e.key === ' ') {
     e.preventDefault();
     markInteracted();
-    cam.anim = null;
     cam.autoSpin = !cam.autoSpin;
     elBtnAuto.classList.toggle('active', cam.autoSpin);
   } else if (e.key === 'f' || e.key === 'F') {
@@ -473,10 +657,8 @@ if ('DeviceOrientationEvent' in window && /Mobi|Android|iPhone|iPad/i.test(navig
   window.addEventListener('deviceorientation', (e) => {
     if (!cam.gyro || e.alpha == null || e.beta == null) return;
     if (baseAlpha === null) baseAlpha = e.alpha;
-    cam.anim = null;
     cam.yaw = wrapAngle(-(e.alpha - baseAlpha) * DEG);
     cam.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, (e.beta - 75) * DEG));
-    syncNearestViewLabel();
   });
 }
 
@@ -489,6 +671,8 @@ function resize() {
     canvas.width = w;
     canvas.height = h;
     gl.viewport(0, 0, w, h);
+    cam.targetFov = clampFov(cam.targetFov);
+    cam.fov = clampFov(cam.fov);
   }
 }
 window.addEventListener('resize', resize);
@@ -507,10 +691,9 @@ function updateStats(now) {
   if (now - fpsLast >= 500) {
     const fps = Math.round((fpsFrames * 1000) / Math.max(1, now - fpsLast));
     document.getElementById('statFps').textContent = `${fps} fps`;
-    document.getElementById('statVram').textContent = `${formatSize(vramBytes)} (6×${faceSize}²)`;
-    document.getElementById('statHeap').textContent = performance.memory
-      ? formatSize(performance.memory.usedJSHeapSize)
-      : 'n/d';
+    document.getElementById('statVram').textContent = `${formatSize(vramBytes)} (6×${activeFaceSize}²)`;
+    const pxDeg = getTexturePxPerDeg().toFixed(1);
+    document.getElementById('statDensity').textContent = `${pxDeg} px/°`;
     const yawDeg = Math.round(cam.yaw * RAD);
     const fovDeg = Math.round(cam.fov * RAD);
     document.getElementById('statCam').textContent = `${yawDeg}° · FOV ${fovDeg}°`;
@@ -525,67 +708,79 @@ function render(now) {
   lastNow = now;
   updateStats(now);
 
-  if (!cubeTex) return;
+  if (!cubeTexA) return;
 
-  if (cam.anim) {
-    const t = Math.min(1, (now - cam.anim.start) / cam.anim.dur);
-    const e = easeInOutCubic(t);
-    cam.yaw = wrapAngle(cam.anim.fromYaw + cam.anim.dYaw * e);
-    cam.pitch = cam.anim.fromPitch + cam.anim.dPitch * e;
-    cam.fov = cam.anim.fromFov + cam.anim.dFov * e;
-    if (t >= 1) cam.anim = null;
-  } else {
-    if (!cam.dragging) {
-      if (Math.abs(cam.velYaw) > 0.001 || Math.abs(cam.velPitch) > 0.001) {
-        cam.yaw = wrapAngle(cam.yaw + cam.velYaw * dt);
-        cam.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, cam.pitch + cam.velPitch * dt));
-        const damp = Math.exp(-5.5 * dt);
-        cam.velYaw *= damp;
-        cam.velPitch *= damp;
-        syncNearestViewLabel();
-      } else if (cam.autoSpin) {
-        cam.yaw = wrapAngle(cam.yaw + 0.14 * dt);
-        syncNearestViewLabel();
-      }
+  if (!cam.dragging) {
+    if (Math.abs(cam.velYaw) > 0.001 || Math.abs(cam.velPitch) > 0.001) {
+      cam.yaw = wrapAngle(cam.yaw + cam.velYaw * dt);
+      cam.pitch = Math.max(MIN_PITCH, Math.min(MAX_PITCH, cam.pitch + cam.velPitch * dt));
+      const damp = Math.exp(-5.5 * dt);
+      cam.velYaw *= damp;
+      cam.velPitch *= damp;
+    } else if (cam.autoSpin) {
+      cam.yaw = wrapAngle(cam.yaw + 0.14 * dt);
     }
-    cam.fov += (cam.targetFov - cam.fov) * (1 - Math.exp(-10 * dt));
+  }
+  cam.fov += (cam.targetFov - cam.fov) * (1 - Math.exp(-10 * dt));
+
+  let mixVal = 0.0;
+  let dollyAmt = 0.0;
+  let dollyDir = [0, 0, 1];
+
+  if (transition) {
+    const t = Math.min(1, (now - transition.start) / transition.dur);
+    mixVal = easeInOutCubic(t);
+    dollyAmt = 1.0;
+    dollyDir = transition.dir;
+    if (t >= 1) {
+      // Conclui transição e libera imediatamente o cubemap anterior da GPU
+      if (cubeTexA) gl.deleteTexture(cubeTexA);
+      cubeTexA = cubeTexB;
+      cubeTexB = null;
+      activeFaceSize = transition.targetSize;
+      vramBytes = transition.targetVram;
+      transition = null;
+      mixVal = 0.0;
+      dollyAmt = 0.0;
+      cam.targetFov = clampFov(cam.targetFov);
+      cam.fov = clampFov(cam.fov);
+    }
   }
 
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubeTex);
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubeTexA);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_CUBE_MAP, cubeTexB || cubeTexA);
+
+  gl.uniform1f(U.mix, mixVal);
+  gl.uniform1f(U.dollyAmt, dollyAmt);
+  gl.uniform3fv(U.dollyDir, dollyDir);
   gl.uniform1f(U.yaw, cam.yaw);
   gl.uniform1f(U.pitch, cam.pitch);
   gl.uniform1f(U.tanHalfV, Math.tan(cam.fov * 0.5));
   gl.uniform1f(U.aspect, canvas.width / Math.max(1, canvas.height));
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  updateFloorHotspots();
 }
 
-// ---------- Inicialização progressiva (512px instantâneo -> 2048px 8K) ----------
+// ---------- Inicialização ----------
 async function init() {
   try {
-    manifest = await (await fetch('manifest.json')).json();
-    views = manifest.views;
-    buildPills();
+    manifest = await (await fetch(`manifest.json?v=${MANIFEST_BUST}`, { cache: 'no-cache' })).json();
+    nodes = manifest.nodes || [];
+    if (!nodes.length) throw new Error('Nenhum ponto Street View configurado no manifest.json');
 
-    if (manifest.cube8kBytes) {
-      document.getElementById('statDisk').textContent = formatSize(manifest.cube8kBytes);
-    }
-
+    buildNodePills();
     elLoaderFill.style.width = '45%';
-    elLoaderText.textContent = 'Abrindo cubemap…';
+    elLoaderText.textContent = 'Abrindo ponto inicial…';
 
-    // 1. Prévia leve (6x512px) para abertura quase instantânea
-    await loadCubemap(manifest.cubeFast);
-    goToView(manifest.initialView ?? 1, true);
+    const startIdx = manifest.initialNode ?? 0;
+    await walkToNode(startIdx, { instant: true });
+
     elLoaderFill.style.width = '100%';
     requestAnimationFrame(render);
     setTimeout(() => elLoader.classList.add('done'), 160);
-
-    // 2. Upgrade silencioso para 6x2048px (8K horizontal) em segundo plano
-    const maxCube = gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE) || 2048;
-    if (manifest.cube8k && maxCube >= 2048) {
-      loadCubemap(manifest.cube8k).catch((err) => console.warn('Upgrade 8K falhou:', err));
-    }
   } catch (err) {
     elLoaderText.textContent = `Erro: ${err.message}`;
     console.error(err);

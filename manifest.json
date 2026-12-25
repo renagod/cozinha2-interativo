@@ -1,53 +1,69 @@
 {
-  "project": "Cozinha 2 — Tour 360° 8K Editorial (Modo Dia)",
-  "mode": "cubemap",
-  "cube8k": "assets/cube_8k",
-  "cubeFast": "assets/cube_fast",
-  "cube8kBytes": 859262,
-  "cubeFastBytes": 62632,
-  "faceSize8k": 2048,
-  "faceSizeFast": 512,
-  "initialView": 1,
-  "views": [
+  "project": "Cozinha 2 — Tour Street View 360° Editorial (3 Pontos)",
+  "mode": "streetview_cubemap",
+  "version": "20261225-sv1",
+  "initialNode": 0,
+  "nodes": [
     {
-      "id": "torre",
-      "title": "Torre café / geladeira",
-      "short": "Torre café",
-      "yaw": -136,
-      "pitch": -3,
-      "fov": 56
+      "id": "p1",
+      "name": "Centro",
+      "short": "Centro",
+      "subtitle": "Bancada & Península",
+      "pos": [
+        2.45,
+        1.15,
+        1.48
+      ],
+      "initialYaw": -25,
+      "initialPitch": -4,
+      "initialFov": 54,
+      "cubeHd": "assets/p1/hd",
+      "cubeFast": "assets/p1/fast",
+      "hdBytes": 1555000,
+      "links": [
+        "p2",
+        "p3"
+      ]
     },
     {
-      "id": "pia",
-      "title": "Cooktop + pia",
-      "short": "Cooktop + pia",
-      "yaw": -52,
-      "pitch": -5,
-      "fov": 52
+      "id": "p2",
+      "name": "Preparo",
+      "short": "Preparo",
+      "subtitle": "Pia, Cooktop & Torre Café",
+      "pos": [
+        1.25,
+        1.44,
+        1.48
+      ],
+      "initialYaw": -18,
+      "initialPitch": -5,
+      "initialFov": 56,
+      "cubeHd": "assets/p2/hd",
+      "cubeFast": "assets/p2/fast",
+      "hdBytes": 1554132,
+      "links": [
+        "p1"
+      ]
     },
     {
-      "id": "bancada",
-      "title": "Bancada + cafeteira",
-      "short": "Bancada",
-      "yaw": 18,
-      "pitch": -5,
-      "fov": 54
-    },
-    {
-      "id": "mesa",
-      "title": "Península + mesa",
-      "short": "Mesa + janelas",
-      "yaw": 82,
-      "pitch": -4,
-      "fov": 56
-    },
-    {
-      "id": "quadro",
-      "title": "Parede + quadro",
-      "short": "Quadro",
-      "yaw": 146,
-      "pitch": -2,
-      "fov": 58
+      "id": "p3",
+      "name": "Jantar",
+      "short": "Jantar",
+      "subtitle": "Mesa, Península & Porta",
+      "pos": [
+        5.25,
+        0.8,
+        1.48
+      ],
+      "initialYaw": -58,
+      "initialPitch": -4,
+      "initialFov": 54,
+      "cubeHd": "assets/p3/hd",
+      "cubeFast": "assets/p3/fast",
+      "hdBytes": 1349692,
+      "links": [
+        "p1"
+      ]
     }
   ]
 }

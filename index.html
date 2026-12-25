@@ -3,32 +3,35 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Cozinha 2 — Tour 360° 8K Editorial (Modo Dia)</title>
-  <meta name="description" content="Experiência interativa 360° 8K da Cozinha 2 em modo Dia: gire a cabeça livremente e dê zoom nítido nos detalhes em qualidade capa de revista.">
-  <meta property="og:title" content="Cozinha 2 — Tour 360° 8K Editorial">
-  <meta property="og:description" content="Cubemap 8K (6 faces 2048×2048 em WebP) com giro de cabeça contínuo em WebGL nativo ultraleve.">
-  <meta property="og:image" content="assets/cube_fast/nz.webp">
+  <title>Cozinha 2 — Tour Street View 360° Editorial (3 Pontos)</title>
+  <meta name="description" content="Experiência Street View 360° da Cozinha 2 em modo Dia: caminhe entre 3 pontos navegáveis (Preparo, Centro e Jantar) com nitidez editorial.">
+  <meta property="og:title" content="Cozinha 2 — Tour Street View 360° Editorial">
+  <meta property="og:description" content="3 pontos navegáveis em WebGL samplerCube nativo com anéis no piso, transição dolly+crossfade e zoom calibrado.">
+  <meta property="og:image" content="assets/p1/fast/pz.webp">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23161412'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%23e6d5b8' stroke-width='2.5'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261225-sv1">
 </head>
 <body>
   <div id="stage">
-    <canvas id="glcanvas" aria-label="Tour 360° 8K interativo da Cozinha 2"></canvas>
+    <canvas id="glcanvas" aria-label="Tour Street View 360° interativo da Cozinha 2"></canvas>
+
+    <!-- Anéis/setas discretos projetados no chão (Street View interno) -->
+    <div id="floorLayer" class="floor-layer" aria-label="Pontos de parada no piso"></div>
 
     <!-- Carregamento progressivo ultrarrápido -->
     <div id="loader" role="status" aria-live="polite">
       <div class="loader-card">
-        <div class="loader-brand">COZINHA 2 · 360° 8K</div>
+        <div class="loader-brand">COZINHA 2 · STREET VIEW 360°</div>
         <div class="loader-bar"><span id="loaderFill"></span></div>
-        <div class="loader-sub" id="loaderText">Carregando cubemap…</div>
+        <div class="loader-sub" id="loaderText">Carregando ponto inicial…</div>
       </div>
     </div>
 
     <!-- Cabeçalho flutuante editorial -->
     <header class="hud-top">
       <div class="title-block">
-        <span class="eyebrow">MODO DIA · CUBEMAP 8K CAPA DE REVISTA</span>
-        <h1>Cozinha 2 <span class="sep">·</span> <span id="viewTitle">Cooktop + pia</span></h1>
+        <span class="eyebrow">MODO DIA · STREET VIEW 360° · 3 PONTOS</span>
+        <h1>Cozinha 2 <span class="sep">·</span> <span id="nodeTitle">Centro</span> <span class="sub-view" id="viewTitle"></span></h1>
       </div>
       <div class="actions">
         <button id="btnAuto" class="icon-btn" title="Giro automático (Espaço)" aria-label="Giro automático">
@@ -54,30 +57,30 @@
       </div>
       <dl class="stats-grid">
         <div><dt>FPS</dt><dd id="statFps">--</dd></div>
-        <div><dt>Cubemap 8K WebP</dt><dd id="statDisk">--</dd></div>
-        <div><dt>VRAM (6 faces)</dt><dd id="statVram">--</dd></div>
-        <div><dt>JS Heap (RAM)</dt><dd id="statHeap">--</dd></div>
+        <div><dt>Ponto ativo (WebP)</dt><dd id="statDisk">--</dd></div>
+        <div><dt>VRAM (1 cubemap)</dt><dd id="statVram">--</dd></div>
+        <div><dt>Densidade real</dt><dd id="statDensity">--</dd></div>
         <div><dt>Engine JS</dt><dd id="statEngine">WebGL samplerCube</dd></div>
         <div><dt>Câmera</dt><dd id="statCam">--</dd></div>
       </dl>
-      <p class="stats-note">Cubemap 6×2048px (equivalente a 8K horizontal) com mipmaps trilineares e filtro anisotrópico. Abertura progressiva 512px → 2048px.</p>
+      <p class="stats-note">Projeção direta 1-passada (paredes 2048px, teto/piso 1024px) com liberação automática de VRAM ao caminhar entre pontos e zoom travado na nitidez real.</p>
     </aside>
 
     <!-- Dica inicial discreta -->
-    <div id="hintPill" class="hint-pill">Arraste para virar a cabeça 360° · Scroll/duplo clique para zoom 8K · Teclas 1–5</div>
+    <div id="hintPill" class="hint-pill">Toque nos anéis no piso para caminhar · Arraste 360° · Teclas 1–3</div>
 
-    <!-- Barra inferior de vistas pré-selecionadas -->
-    <nav class="hud-bottom" aria-label="Vistas da Cozinha 2">
-      <button id="btnPrev" class="nav-arrow" title="Vista anterior (←)" aria-label="Vista anterior">
+    <!-- Barra inferior: navegação entre os 3 pontos Street View -->
+    <nav class="hud-bottom" aria-label="Pontos de parada da Cozinha 2">
+      <button id="btnPrev" class="nav-arrow" title="Ponto anterior (←)" aria-label="Ponto anterior">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
-      <div id="viewPills" class="view-pills" role="tablist"></div>
-      <button id="btnNext" class="nav-arrow" title="Próxima vista (→)" aria-label="Próxima vista">
+      <div id="nodePills" class="view-pills" role="tablist"></div>
+      <button id="btnNext" class="nav-arrow" title="Próximo ponto (→)" aria-label="Próximo ponto">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
     </nav>
   </div>
 
-  <script type="module" src="viewer.js"></script>
+  <script type="module" src="viewer.js?v=20261225-sv1"></script>
 </body>
 </html>
